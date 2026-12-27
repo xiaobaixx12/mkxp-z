@@ -205,6 +205,15 @@ struct Config {
     void setMapPreload(bool value);
     void setFixedFramerate(int value);
     
+    /* F1 menu options. The graphics thread applies them on its next frame */
+    double gameSpeed;    /* 1.0 - 3.0 */
+    int scanlines;       /* 0 off, 1 light, 2 strong */
+    int requestedFilter; /* copied into smoothScaling between frames */
+    void setGameSpeed(double value);
+    void setScanlines(int value);
+    void setVsync(bool value);
+    void setFilter(int value);
+    
 private:
     void setupConfigDir(const std::string &rootDir);
     void writeUserSettings(const json5pp::value &settings) const;
