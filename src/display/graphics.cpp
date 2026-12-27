@@ -851,10 +851,6 @@ struct GraphicsPrivate {
     int appliedVsync;
     /* Decides which frames get drawn when the game runs faster than 1x */
     double presentAccum;
-    std::unique_ptr<ColorQuadArray> scanlineQuads;
-    IntRect scanlineRect;
-    int scanlineMode;
-    int scanlineRows;
     int frameCount;
     int brightness;
     
@@ -1215,29 +1211,8 @@ public:
         if (mode <= 0 || rows <= 0 || scSize.y < rows * 2)
             return; /* Needs at least two screen pixels per game pixel */
         
-        const IntRect area(scOffset.x, scOffset.y, scSize.x, scSize.y);
-        if (!scanlineQuads || scanlineMode != mode || scanlineRows != rows ||
-            !(scanlineRect == area)) {
-            if (!scanlineQuads)
-                scanlineQuads.reset(new ColorQuadArray);
-            
-            const double step = (double)area.h / rows;
-            const int thickness = std::max(1, static_cast<int>(step / 3 + 0.5));
-            const Vec4 color(0, 0, 0, mode == 1 ? 0.25f : 0.5f);
-            
-            scanlineQuads->resize(rows);
-            for (int i = 0; i < rows; ++i) {
-                const int y = area.y + static_cast<int>((i + 1) * step) - thickness;
-                Vertex *v = &scanlineQuads->vertices[i * 4];
-                Quad::setPosRect(v, FloatRect(area.x, y, area.w, thickness));
-                Quad::setColor(v, color);
-            }
-            scanlineQuads->commit();
-            
-            scanlineMode = mode;
-            scanlineRows = rows;
-            scanlineRect = area;
-        }
+        const double step = (double)scSize.y / rows;
+        const int thickness = std::max(1, static_cast<int>(step / 3 + 0.5));
         
         glState.viewport.pushSet(IntRect(0, 0, screenSize.x, screenSize.y));
         glState.blend.pushSet(true);
@@ -1247,7 +1222,17 @@ public:
         shader.bind();
         shader.applyViewportProj();
         shader.setTranslation(Vec2i());
-        scanlineQuads->draw();
+        
+        /* Reuse the shared quad (the same one bitmap gradient fills use)
+         * instead of creating a separate vertex array */
+        Quad &quad = shState->gpQuad();
+        quad.setColor(Vec4(0, 0, 0, mode == 1 ? 0.25f : 0.5f));
+        for (int i = 0; i < rows; ++i) {
+            const int y = scOffset.y + static_cast<int>((i + 1) * step) - thickness;
+            quad.setPosRect(FloatRect(scOffset.x, y, scSize.x, thickness));
+            quad.draw();
+        }
+        quad.setColor(Vec4(1, 1, 1, 1));
         
         glState.blendMode.pop();
         glState.blend.pop();
@@ -1309,8 +1294,6 @@ Graphics::Graphics(RGSSThreadData *data) {
     p->appliedRate = 0;
     p->appliedVsync = -1;
     p->presentAccum = 0;
-    p->scanlineMode = 0;
-    p->scanlineRows = 0;
     if (data->config.syncToRefreshrate) {
         p->frameRate = data->refreshRate;
         p->fpsLimiter.disabled = true;
