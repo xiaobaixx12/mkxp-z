@@ -42,12 +42,14 @@ struct Synth
 struct SharedMidiState
 {
 	bool inited;
+	bool reported;
 	std::vector<Synth> synths;
 	const std::string &soundFont;
 	fluid_settings_t *flSettings;
 
 	SharedMidiState(const Config &conf)
 	    : inited(false),
+	      reported(false),
 	      soundFont(conf.midi.soundFont)
 	{}
 
@@ -132,10 +134,7 @@ private:
 	{
 		fluid_synth_t *syn = fluid.new_synth(flSettings);
 
-		if (!soundFont.empty())
-			fluid.synth_sfload(syn, soundFont.c_str(), 1);
-		else
-			Debug() << "Warning: No soundfont specified, sound might be mute";
+		loadSoundFont(syn);
 
 		Synth synth;
 		synth.inUse = usedNow;
@@ -143,6 +142,37 @@ private:
 		synths.push_back(synth);
 
 		return syn;
+	}
+
+	/* Uses the configured soundfont, otherwise "soundfont.sf2" in the
+	 * game folder, and says in the console what happened */
+	void loadSoundFont(fluid_synth_t *syn)
+	{
+		const char *path = soundFont.c_str();
+		int id = -1;
+
+		if (!soundFont.empty())
+			id = fluid.synth_sfload(syn, path, 1);
+
+		if (id < 0)
+		{
+			if (!reported && !soundFont.empty())
+				Debug() << "SoundFont: FAILED to load" << soundFont;
+
+			path = "soundfont.sf2";
+			id = fluid.synth_sfload(syn, path, 1);
+		}
+
+		if (reported)
+			return;
+
+		reported = true;
+
+		if (id >= 0)
+			Debug() << "SoundFont: loaded" << path;
+		else
+			Debug() << "SoundFont: none loaded, MIDI music will be silent."
+			        << "Put soundfont.sf2 in the game folder";
 	}
 };
 
