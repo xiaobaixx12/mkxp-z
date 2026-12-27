@@ -678,6 +678,32 @@ struct SettingsMenuPrivate
 		return on ? "Smooth maps: On" : "Smooth maps: Off";
 	}
 
+	static const char *framerateLabel(int value)
+	{
+		switch (value)
+		{
+		case 0 :   return "FPS: Game";
+		case 30 :  return "FPS: 30";
+		case 40 :  return "FPS: 40";
+		case 60 :  return "FPS: 60";
+		default :  return "FPS: Custom";
+		}
+	}
+
+	/* Cycles Game -> 60 -> 40 -> 30, takes effect immediately */
+	void onCycleFramerate()
+	{
+		const int now = rtData.config.fixedFramerate;
+		const int next = now == 0 ? 60 : now == 60 ? 40 : now == 40 ? 30 : 0;
+		rtData.config.setFixedFramerate(next);
+
+		for (size_t i = 0; i < buttons.size(); ++i)
+			if (buttons[i].cb == &SettingsMenuPrivate::onCycleFramerate)
+				buttons[i].str = framerateLabel(next);
+
+		redraw();
+	}
+
 	/* Takes effect immediately, independent of Accept/Cancel */
 	void onToggleMapPreload()
 	{
@@ -991,7 +1017,8 @@ SettingsMenu::SettingsMenu(RGSSThreadData &rtData)
 	    IntRect(16, buttonY, 112, buttonH),
 	    IntRect(winSize.x-16-64*2-8, buttonY, 64, buttonH),
 	    IntRect(winSize.x-16-64, buttonY, 64, buttonH),
-	    IntRect(16+112+8, buttonY, 160, buttonH)
+	    IntRect(16+112+8, buttonY, 160, buttonH),
+	    IntRect(16+112+8+160+8, buttonY, 112, buttonH)
 	};
 
 	p->buttons.push_back(Button(p, btRects[0], "Reset defaults", &SMP::onResetToDefault));
@@ -1000,6 +1027,9 @@ SettingsMenu::SettingsMenu(RGSSThreadData &rtData)
 	p->buttons.push_back(Button(p, btRects[3],
 	                            SMP::mapPreloadLabel(rtData.config.mapPreload),
 	                            &SMP::onToggleMapPreload));
+	p->buttons.push_back(Button(p, btRects[4],
+	                            SMP::framerateLabel(rtData.config.fixedFramerate),
+	                            &SMP::onCycleFramerate));
 
 	for (size_t i = 0; i< p->buttons.size(); ++i)
 		p->widgets.push_back(&p->buttons[i]);
