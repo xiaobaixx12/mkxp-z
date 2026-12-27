@@ -203,6 +203,7 @@ struct Config {
     void saveUserSetting(const std::string &key, const json5pp::value &value) const;
     void rememberWindowSize(int width, int height);
     void setMapPreload(bool value);
+    void setFixedFramerate(int value);
     
 private:
     void setupConfigDir(const std::string &rootDir);
