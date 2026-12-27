@@ -263,6 +263,14 @@ void Config::setMapPreload(bool value) {
     saveUserSetting("mapPreload", json::value(value));
 }
 
+void Config::setFixedFramerate(int value) {
+    if (value == fixedFramerate)
+        return;
+    
+    fixedFramerate = value;
+    saveUserSetting("fixedFramerate", json::value(value));
+}
+
 void Config::rememberWindowSize(int width, int height) {
     if (width <= 0 || height <= 0)
         return;
@@ -362,7 +370,7 @@ void Config::read(int argc, char *argv[]) {
         {"fontScale", 0.0f},
         {"fontKerning", true},
         {"fontHinting", 3}, // TTF_HINTING_NONE
-        {"fontHeightReporting", 0},
+        {"fontHeightReporting", 1}, // 0 cuts off text with some fonts (Essentials "Power")
         {"fontOutlineCrop", true},
         {"rubyLoadpath", json::array({})},
         {"JITEnable", false},
