@@ -831,6 +831,8 @@ struct GraphicsPrivate {
     SDL_GLContext glCtx;
     
     int frameRate;
+    /* The fixedFramerate setting currently in effect */
+    int appliedFixedFramerate;
     int frameCount;
     int brightness;
     
@@ -1197,6 +1199,7 @@ public:
 
 Graphics::Graphics(RGSSThreadData *data) {
     p = new GraphicsPrivate(data);
+    p->appliedFixedFramerate = data->config.fixedFramerate;
     if (data->config.syncToRefreshrate) {
         p->frameRate = data->refreshRate;
         p->fpsLimiter.disabled = true;
@@ -1243,6 +1246,17 @@ void Graphics::update(bool checkForShutdown) {
     
     if (p->frozen)
         return;
+    
+    /* The user may change the frame rate in the F1 menu at any time */
+    const int fixed = p->threadData->config.fixedFramerate;
+    if (fixed != p->appliedFixedFramerate) {
+        p->appliedFixedFramerate = fixed;
+        if (!p->threadData->config.syncToRefreshrate) {
+            p->fpsLimiter.disabled = false;
+            p->fpsLimiter.setDesiredFPS(fixed > 0 ? fixed : p->frameRate);
+            p->fpsLimiter.resetFrameAdjust();
+        }
+    }
     
     /* Nothing is visible while minimized: keep the game running at
      * the same speed, but don't use the GPU. Only possible if our own
