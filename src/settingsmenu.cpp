@@ -38,6 +38,9 @@
 #include <algorithm>
 #include <assert.h>
 
+/* Defined in main.cpp, written into the crash log */
+extern const char *mkxpLastAction;
+
 const Vec2i winSize(840, 396);
 
 const uint8_t cBgNorm = 50;
@@ -765,6 +768,7 @@ struct SettingsMenuPrivate
 
 	void onCycleScanlines()
 	{
+		mkxpLastAction = "changed the Lines option";
 		rtData.config.setScanlines(wrap(rtData.config.scanlines + (stepBack ? -1 : 1), 3));
 		refreshOptions(OptScanlines);
 	}
