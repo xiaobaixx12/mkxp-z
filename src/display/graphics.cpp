@@ -37,6 +37,7 @@
 #include "glstate.h"
 #include "intrulist.h"
 #include "quad.h"
+#include "quadarray.h"
 #include "scene.h"
 #include "shader.h"
 #include "sharedstate.h"
@@ -66,6 +67,7 @@
 #include <time.h>
 #include <cmath>
 #include <climits>
+#include <memory>
 
 
 #define DEF_SCREEN_W (rgssVer == 1 ? 640 : 544)
@@ -777,6 +779,18 @@ struct FPSLimiter {
     
 private:
     void delayTicks(uint64_t ticks) {
+        /* OS sleeps overshoot by a millisecond or so (especially on
+         * Windows), which shows up as uneven motion. Sleep most of the
+         * time and yield through the remainder */
+        const uint64_t deadline = SDL_GetPerformanceCounter() + ticks;
+        const uint64_t margin = tickFreqMS + tickFreqMS / 2;
+        if (ticks > margin)
+            sleepTicks(ticks - margin);
+        while (SDL_GetPerformanceCounter() < deadline)
+            SDL_Delay(0);
+    }
+    
+    void sleepTicks(uint64_t ticks) {
 #if defined(HAVE_NANOSLEEP)
         struct timespec req;
         uint64_t nsec = ticks / tickFreqNS;
@@ -831,8 +845,16 @@ struct GraphicsPrivate {
     SDL_GLContext glCtx;
     
     int frameRate;
-    /* The fixedFramerate setting currently in effect */
-    int appliedFixedFramerate;
+    /* What the limiter and the swap interval are currently set to,
+     * 0 / -1 = needs to be applied */
+    int appliedRate;
+    int appliedVsync;
+    /* Decides which frames get drawn when the game runs faster than 1x */
+    double presentAccum;
+    std::unique_ptr<ColorQuadArray> scanlineQuads;
+    IntRect scanlineRect;
+    int scanlineMode;
+    int scanlineRows;
     int frameCount;
     int brightness;
     
@@ -1044,7 +1066,9 @@ private:
                 repaintCount = 2;
             };
             FBO::clear();
+            GLMeta::blitSource(source, scaleIsSpecial);
             metaBlitBufferFlippedScaled(args...);
+            drawScanlines(screenSize);
             SDL_GL_SwapWindow(threadData->window);
             mkxp_angle_direct3d_resize_callback = nullptr;
         }
@@ -1147,6 +1171,89 @@ public:
         updateAvgFPS();
     }
     
+    void applyUserSettings() {
+        Config &conf = threadData->config;
+        
+        /* Only changed between frames, the blit path depends on it */
+        conf.smoothScaling = conf.requestedFilter;
+        
+        const bool vsync = conf.vsync || conf.syncToRefreshrate;
+        if (appliedVsync != (int)vsync) {
+            appliedVsync = vsync;
+            SDL_GL_SetSwapInterval(vsync ? 1 : 0);
+            appliedRate = 0;
+        }
+        
+        if (conf.syncToRefreshrate || conf.fixedFramerate < 0)
+            return;
+        
+        const int target = conf.fixedFramerate > 0 ? conf.fixedFramerate : frameRate;
+        double rate = target * conf.gameSpeed;
+        
+        /* At the monitor's rate let vsync do the pacing, two timers
+         * fighting each other cause stutter. The limiter stays slightly
+         * above as a safety net in case the driver ignores vsync */
+        const bool vsyncPaced = vsync && std::abs(target - threadData->refreshRate) <= 1;
+        if (vsyncPaced) {
+            rate *= 1.05;
+            fpsLimiter.resetFrameAdjust();
+        }
+        
+        const int rounded = static_cast<int>(rate + 0.5);
+        if (rounded != appliedRate) {
+            appliedRate = rounded;
+            fpsLimiter.disabled = false;
+            fpsLimiter.setDesiredFPS(rounded);
+            fpsLimiter.resetFrameAdjust();
+        }
+    }
+    
+    /* Darkens a strip in every pixel row of the game, like a CRT */
+    void drawScanlines(const Vec2i &screenSize) {
+        const int mode = threadData->config.scanlines;
+        const int rows = scResLores.y;
+        if (mode <= 0 || rows <= 0 || scSize.y < rows * 2)
+            return; /* Needs at least two screen pixels per game pixel */
+        
+        const IntRect area(scOffset.x, scOffset.y, scSize.x, scSize.y);
+        if (!scanlineQuads || scanlineMode != mode || scanlineRows != rows ||
+            !(scanlineRect == area)) {
+            if (!scanlineQuads)
+                scanlineQuads.reset(new ColorQuadArray);
+            
+            const double step = (double)area.h / rows;
+            const int thickness = std::max(1, static_cast<int>(step / 3 + 0.5));
+            const Vec4 color(0, 0, 0, mode == 1 ? 0.25f : 0.5f);
+            
+            scanlineQuads->resize(rows);
+            for (int i = 0; i < rows; ++i) {
+                const int y = area.y + static_cast<int>((i + 1) * step) - thickness;
+                Vertex *v = &scanlineQuads->vertices[i * 4];
+                Quad::setPosRect(v, FloatRect(area.x, y, area.w, thickness));
+                Quad::setColor(v, color);
+            }
+            scanlineQuads->commit();
+            
+            scanlineMode = mode;
+            scanlineRows = rows;
+            scanlineRect = area;
+        }
+        
+        glState.viewport.pushSet(IntRect(0, 0, screenSize.x, screenSize.y));
+        glState.blend.pushSet(true);
+        glState.blendMode.pushSet(BlendNormal);
+        
+        SimpleColorShader &shader = shState->shaders().simpleColor;
+        shader.bind();
+        shader.applyViewportProj();
+        shader.setTranslation(Vec2i());
+        scanlineQuads->draw();
+        
+        glState.blendMode.pop();
+        glState.blend.pop();
+        glState.viewport.pop();
+    }
+    
     void checkSyncLock() {
         if (!threadData->syncPoint.mainSyncLocked())
             return;
@@ -1199,7 +1306,11 @@ public:
 
 Graphics::Graphics(RGSSThreadData *data) {
     p = new GraphicsPrivate(data);
-    p->appliedFixedFramerate = data->config.fixedFramerate;
+    p->appliedRate = 0;
+    p->appliedVsync = -1;
+    p->presentAccum = 0;
+    p->scanlineMode = 0;
+    p->scanlineRows = 0;
     if (data->config.syncToRefreshrate) {
         p->frameRate = data->refreshRate;
         p->fpsLimiter.disabled = true;
@@ -1247,15 +1358,21 @@ void Graphics::update(bool checkForShutdown) {
     if (p->frozen)
         return;
     
-    /* The user may change the frame rate in the F1 menu at any time */
-    const int fixed = p->threadData->config.fixedFramerate;
-    if (fixed != p->appliedFixedFramerate) {
-        p->appliedFixedFramerate = fixed;
-        if (!p->threadData->config.syncToRefreshrate) {
-            p->fpsLimiter.disabled = false;
-            p->fpsLimiter.setDesiredFPS(fixed > 0 ? fixed : p->frameRate);
-            p->fpsLimiter.resetFrameAdjust();
+    /* Settings from the F1 menu */
+    p->applyUserSettings();
+    
+    /* Faster than 1x: run the logic more often, but only draw
+     * about as many frames as at normal speed */
+    const double speed = p->threadData->config.gameSpeed;
+    if (speed > 1.0) {
+        p->presentAccum += 1.0 / speed;
+        if (p->presentAccum < 1.0) {
+            p->fpsLimiter.delay();
+            ++p->frameCount;
+            p->updateAvgFPS();
+            return;
         }
+        p->presentAccum -= 1.0;
     }
     
     /* Nothing is visible while minimized: keep the game running at
@@ -1424,6 +1541,7 @@ void Graphics::setFrameRate(int value) {
         return;
     
     p->fpsLimiter.setDesiredFPS(p->frameRate);
+    p->appliedRate = 0;
     //shState->input().recalcRepeat((unsigned int)p->frameRate);
 }
 
@@ -1717,8 +1835,8 @@ int Graphics::getSmoothScaling() const
 
 void Graphics::setSmoothScaling(int value)
 {
-    if (shState->config().smoothScaling != value)
-        shState->config().saveUserSetting("smoothScaling", json5pp::value(value));
+    if (shState->config().requestedFilter != value)
+        shState->config().setFilter(value);
     
     shState->config().smoothScaling = value;
 }
