@@ -65,6 +65,74 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 }
 #endif
 
+/* The last risky thing the player did, written into the crash log */
+const char *mkxpLastAction = "none";
+
+#if defined(__WIN32__)
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <exception>
+
+/* Without this the game just disappears when it crashes: write a
+ * small log next to the game and tell the player */
+static void reportCrash(const char *kind, unsigned long code, void *address) {
+    static volatile LONG reported = 0;
+    if (InterlockedExchange(&reported, 1))
+        return;
+
+    wchar_t module[MAX_PATH] = L"unknown";
+    unsigned long long offset = 0;
+    HMODULE handle = 0;
+    if (address &&
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                           GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           static_cast<LPCWSTR>(address), &handle)) {
+        GetModuleFileNameW(handle, module, MAX_PATH);
+        offset = (uintptr_t)address - (uintptr_t)handle;
+    }
+
+    FILE *log = _wfopen(L"mkxp-z_crash.log", L"ab");
+    if (log) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        char name[MAX_PATH * 3] = "";
+        WideCharToMultiByte(CP_UTF8, 0, module, -1, name, sizeof(name), 0, 0);
+        fprintf(log, "%04d-%02d-%02d %02d:%02d:%02d  %s  code=0x%08lX\r\n"
+                     "  module=%s\r\n  offset=0x%llX\r\n  last action=%s\r\n",
+                t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond,
+                kind, code, name, offset, mkxpLastAction);
+        fclose(log);
+    }
+
+    MessageBoxW(0,
+                L"游戏遇到错误，即将关闭。\n\n"
+                L"错误信息已记录在游戏文件夹的 mkxp-z_crash.log 中。",
+                L"游戏错误", MB_OK | MB_ICONERROR | MB_TASKMODAL);
+}
+
+static LONG WINAPI onUnhandledException(EXCEPTION_POINTERS *info) {
+    reportCrash("exception", info->ExceptionRecord->ExceptionCode,
+                info->ExceptionRecord->ExceptionAddress);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+
+static void onAbort(int) { reportCrash("abort", 0, 0); }
+
+static void onTerminate() {
+    reportCrash("uncaught C++ exception", 0, 0);
+    abort();
+}
+
+void mkxpInstallCrashHandler() {
+    SetUnhandledExceptionFilter(onUnhandledException);
+    signal(SIGABRT, onAbort);
+    std::set_terminate(onTerminate);
+}
+#else
+void mkxpInstallCrashHandler() {}
+#endif
+
 #ifdef MKXPZ_STEAM
 #include "steamshim_child.h"
 #endif
@@ -244,6 +312,8 @@ static SDL_Window *initVideo(const Config &conf) {
 }
 
 int main(int argc, char *argv[]) {
+    mkxpInstallCrashHandler();
+
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, "0");
     SDL_SetHint(SDL_HINT_ACCELEROMETER_AS_JOYSTICK, "0");
 
