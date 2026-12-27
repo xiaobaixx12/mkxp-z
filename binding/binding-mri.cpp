@@ -372,7 +372,18 @@ RB_METHOD(mkxpGetMapPreloadAtStartup) {
 
 RB_METHOD(mkxpDelta) {
     RB_UNUSED_PARAM;
-    return rb_float_new(shState->runTime());
+    /* Essentials times movement and animations with System.uptime, so
+     * the game speed scales it. Never jumps when the speed changes */
+    static double realAnchor = 0, virtualAnchor = 0, speed = 1.0;
+    const double real = shState->runTime();
+    const double now = virtualAnchor + (real - realAnchor) * speed;
+    const double wanted = shState->config().gameSpeed;
+    if (wanted != speed) {
+        realAnchor = real;
+        virtualAnchor = now;
+        speed = wanted;
+    }
+    return rb_float_new(now);
 }
 
 RB_METHOD(mkxpDataDirectory) {
