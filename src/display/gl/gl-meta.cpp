@@ -385,7 +385,10 @@ void blitRectangle(const IntRect &src, const IntRect &dst, bool smooth)
 		if (shState->config().smoothScaling == xBRZ)
 		{
 			XbrzShader &shader = shState->shaders().xbrz;
-			shader.setTargetScale(Vec2((float)(shState->config().xbrzScalingFactor), (float)(shState->config().xbrzScalingFactor)));
+			float factor = (float)(shState->config().xbrzScalingFactor);
+			if (factor <= 1.0f && srcScaled.w > 0)
+				factor = std::max(1.0f, std::abs((float)dstScaled.w / srcScaled.w));
+			shader.setTargetScale(Vec2(factor, factor));
 		}
 #endif
 		if (smooth)
