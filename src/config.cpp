@@ -350,7 +350,7 @@ void Config::read(int argc, char *argv[]) {
         {"textureScalingFactor", 1.},
         {"framebufferScalingFactor", 1.},
         {"atlasScalingFactor", 1.},
-        {"vsync", false},
+        {"vsync", true},
         {"defScreenW", 0},
         {"defScreenH", 0},
         {"windowTitle", ""},
