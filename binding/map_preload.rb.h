@@ -47,11 +47,7 @@ module MkxpMapPreload
     def install
       return if !defined?(TilemapRenderer::TilesetBitmaps) ||
                 !defined?(TilemapRenderer::AutotileBitmaps) || !defined?(Scene_Map)
-      if defined?(::MapAssetCache)
-        @disabled = true
-        System.puts("Built-in map preloading is off: remove Plugins/MapLagLogger to use it.")
-        return
-      end
+      take_over_plugin
       TilemapRenderer::TilesetBitmaps.prepend(Tilesets)
       TilemapRenderer::AutotileBitmaps.prepend(Autotiles)
       TilemapRenderer.prepend(Renderer)
@@ -61,6 +57,19 @@ module MkxpMapPreload
     rescue StandardError => e
       @disabled = true
       System.puts("Built-in map preloading failed: #{e.class}: #{e.message}")
+    end
+
+    # The MapLagLogger plugin does the same job with no off switch. Emptying
+    # its prepended modules makes those calls fall through to the game again.
+    def take_over_plugin
+      [:FRLGMapAssetCacheTilesets, :FRLGMapAssetCacheAutotiles,
+       :FRLGMapAssetCacheRenderer, :FRLGMapPreloaderScene,
+       :FRLGStartupPreloaderScene].each do |name|
+        next if !Object.const_defined?(name)
+        mod = Object.const_get(name)
+        mod.instance_methods(false).each { |m| mod.send(:remove_method, m) }
+        System.puts("Built-in map preloading replaces #{name}")
+      end
     end
 
     def owned?(bitmap)
