@@ -271,6 +271,26 @@ void Config::setFixedFramerate(int value) {
     saveUserSetting("fixedFramerate", json::value(value));
 }
 
+void Config::setGameSpeed(double value) {
+    gameSpeed = value;
+    saveUserSetting("gameSpeed", json::value(value));
+}
+
+void Config::setScanlines(int value) {
+    scanlines = value;
+    saveUserSetting("scanlines", json::value(value));
+}
+
+void Config::setVsync(bool value) {
+    vsync = value;
+    saveUserSetting("vsync", json::value(value));
+}
+
+void Config::setFilter(int value) {
+    requestedFilter = value;
+    saveUserSetting("smoothScaling", json::value(value));
+}
+
 void Config::rememberWindowSize(int width, int height) {
     if (width <= 0 || height <= 0)
         return;
@@ -294,7 +314,8 @@ void Config::rememberWindowSize(int width, int height) {
 Config::Config()
     : windowWidth(0), windowHeight(0), masterVolume(100), bgmVolume(100),
       bgsVolume(100), meVolume(100), seVolume(100),
-      mapPreload(true), mapPreloadAtStartup(true) {}
+      mapPreload(true), mapPreloadAtStartup(true),
+      gameSpeed(1.0), scanlines(0), requestedFilter(0) {}
 
 void Config::read(int argc, char *argv[]) {
     auto optsJ = json::object({
@@ -302,6 +323,8 @@ void Config::read(int argc, char *argv[]) {
         {"mapPreload", true},
         {"mapPreloadAtStartup", true},
         {"windowWidth", 0},
+        {"gameSpeed", 1.0},
+        {"scanlines", 0},
         {"windowHeight", 0},
         {"masterVolume", 100},
         {"bgmVolume", 100},
@@ -473,6 +496,8 @@ try { exp } catch (...) {}
     SET_OPT(mapPreload, boolean);
     SET_OPT(mapPreloadAtStartup, boolean);
     SET_OPT(windowWidth, integer);
+    SET_OPT(gameSpeed, number);
+    SET_OPT(scanlines, integer);
     SET_OPT(windowHeight, integer);
     SET_OPT(masterVolume, integer);
     SET_OPT(bgmVolume, integer);
@@ -554,6 +579,11 @@ try { exp } catch (...) {}
     bgsVolume = clamp(bgsVolume, 0, 100);
     meVolume = clamp(meVolume, 0, 100);
     seVolume = clamp(seVolume, 0, 100);
+    gameSpeed = gameSpeed < 1.0 ? 1.0 : gameSpeed > 3.0 ? 3.0 : gameSpeed;
+    scanlines = clamp(scanlines, 0, 2);
+    if (fixedFramerate > 120)
+        fixedFramerate = 120;
+    requestedFilter = smoothScaling;
     SE.sourceCount = clamp(SE.sourceCount, 1, 64);
     BGM.trackCount = clamp(BGM.trackCount, 1, 16);
     
