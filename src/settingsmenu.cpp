@@ -38,7 +38,7 @@
 #include <algorithm>
 #include <assert.h>
 
-const Vec2i winSize(840, 356);
+const Vec2i winSize(840, 396);
 
 const uint8_t cBgNorm = 50;
 const uint8_t cBgDark = 20;
@@ -181,11 +181,13 @@ struct Button : Widget
 
 	const char *str;
 	Callback cb;
+	/* Index of a multi value option (also reacts to right click), or -1 */
+	int cycles;
 
 	Button(SMP *p, const IntRect &rect,
-	       const char *str, Callback cb)
+	       const char *str, Callback cb, int cycles = -1)
 	    : Widget(p, rect),
-	      str(str), cb(cb), hovered(false)
+	      str(str), cb(cb), cycles(cycles), hovered(false)
 	{}
 
 protected:
@@ -678,30 +680,99 @@ struct SettingsMenuPrivate
 		return on ? "Smooth maps: On" : "Smooth maps: Off";
 	}
 
-	static const char *framerateLabel(int value)
+	/* Set while handling a right click: cycle backwards */
+	bool stepBack = false;
+
+	std::string optionText[5];
+
+	enum { OptFramerate, OptSpeed, OptFilter, OptScanlines, OptVsync };
+
+	static int filterCount()
 	{
-		switch (value)
-		{
-		case 0 :   return "FPS: Game";
-		case 30 :  return "FPS: 30";
-		case 40 :  return "FPS: 40";
-		case 60 :  return "FPS: 60";
-		default :  return "FPS: Custom";
-		}
+#ifdef MKXPZ_HAVE_EXTRA_SHADERS
+		return 5;
+#else
+		return 4;
+#endif
 	}
 
-	/* Cycles Game -> 60 -> 40 -> 30, takes effect immediately */
-	void onCycleFramerate()
+	void updateOptionText()
 	{
-		const int now = rtData.config.fixedFramerate;
-		const int next = now == 0 ? 60 : now == 60 ? 40 : now == 40 ? 30 : 0;
-		rtData.config.setFixedFramerate(next);
+		const Config &conf = rtData.config;
+		static const char *filters[] = { "Sharp", "Bilinear", "Bicubic", "Lanczos", "xBRZ" };
+		static const char *lines[] = { "Off", "Light", "Strong" };
+		char buf[32];
 
+		optionText[OptFramerate] = "FPS: ";
+		optionText[OptFramerate] += conf.fixedFramerate > 0 ?
+			std::to_string(conf.fixedFramerate) : std::string("Game");
+
+		snprintf(buf, sizeof(buf), "Speed: %.1fx", conf.gameSpeed);
+		optionText[OptSpeed] = buf;
+
+		int filter = conf.requestedFilter;
+		if (filter < 0 || filter >= filterCount())
+			filter = 0;
+		optionText[OptFilter] = std::string("Filter: ") + filters[filter];
+		optionText[OptScanlines] = std::string("Lines: ") + lines[conf.scanlines];
+		optionText[OptVsync] = std::string("VSync: ") + (conf.vsync ? "On" : "Off");
+	}
+
+	void refreshOptions(int which)
+	{
+		updateOptionText();
 		for (size_t i = 0; i < buttons.size(); ++i)
-			if (buttons[i].cb == &SettingsMenuPrivate::onCycleFramerate)
-				buttons[i].str = framerateLabel(next);
+			if (buttons[i].cycles == which)
+				buttons[i].str = optionText[which].c_str();
 
 		redraw();
+	}
+
+	static int wrap(int value, int count)
+	{
+		return (value % count + count) % count;
+	}
+
+	void onCycleFramerate()
+	{
+		static const int rates[] = { 0, 30, 40, 50, 60, 70, 75, 80, 90, 100, 110, 120 };
+		const int count = sizeof(rates) / sizeof(rates[0]);
+		const int now = rtData.config.fixedFramerate;
+		int i = 0;
+		while (i < count - 1 && rates[i] < now)
+			++i;
+		/* A custom value from the file sits between two steps */
+		if (rates[i] != now && !stepBack)
+			--i;
+		rtData.config.setFixedFramerate(rates[wrap(i + (stepBack ? -1 : 1), count)]);
+		refreshOptions(OptFramerate);
+	}
+
+	void onCycleSpeed()
+	{
+		int tenths = static_cast<int>(rtData.config.gameSpeed * 10 + 0.5);
+		tenths = 10 + wrap(tenths - 10 + (stepBack ? -1 : 1), 21);
+		rtData.config.setGameSpeed(tenths / 10.0);
+		refreshOptions(OptSpeed);
+	}
+
+	void onCycleFilter()
+	{
+		rtData.config.setFilter(wrap(rtData.config.requestedFilter + (stepBack ? -1 : 1),
+		                             filterCount()));
+		refreshOptions(OptFilter);
+	}
+
+	void onCycleScanlines()
+	{
+		rtData.config.setScanlines(wrap(rtData.config.scanlines + (stepBack ? -1 : 1), 3));
+		refreshOptions(OptScanlines);
+	}
+
+	void onToggleVsync()
+	{
+		rtData.config.setVsync(!rtData.config.vsync);
+		refreshOptions(OptVsync);
 	}
 
 	/* Takes effect immediately, independent of Accept/Cancel */
@@ -931,9 +1002,11 @@ void Button::leaveHandler()
 
 void Button::clickHandler(int, int, uint8_t button)
 {
-	if (button != SDL_BUTTON_LEFT)
+	if (button != SDL_BUTTON_LEFT &&
+	    !(button == SDL_BUTTON_RIGHT && cycles >= 0))
 		return;
 
+	p->stepBack = (button == SDL_BUTTON_RIGHT);
 	(p->*cb)();
 }
 
@@ -990,7 +1063,7 @@ SettingsMenu::SettingsMenu(RGSSThreadData &rtData)
 
 	const int bWidgetW = winSize.x / layoutH;
 	const int bWidgetH = 64;
-	const int bWidgetY = winSize.y - layoutW*bWidgetH - 48;
+	const int bWidgetY = winSize.y - layoutW*bWidgetH - 88;
 
 	for (int y = 0; y < 4; ++y)
 		for (int x = 0; x < 3; ++x)
@@ -1017,8 +1090,7 @@ SettingsMenu::SettingsMenu(RGSSThreadData &rtData)
 	    IntRect(16, buttonY, 112, buttonH),
 	    IntRect(winSize.x-16-64*2-8, buttonY, 64, buttonH),
 	    IntRect(winSize.x-16-64, buttonY, 64, buttonH),
-	    IntRect(16+112+8, buttonY, 160, buttonH),
-	    IntRect(16+112+8+160+8, buttonY, 112, buttonH)
+	    IntRect(16+112+8, buttonY, 160, buttonH)
 	};
 
 	p->buttons.push_back(Button(p, btRects[0], "Reset defaults", &SMP::onResetToDefault));
@@ -1027,15 +1099,23 @@ SettingsMenu::SettingsMenu(RGSSThreadData &rtData)
 	p->buttons.push_back(Button(p, btRects[3],
 	                            SMP::mapPreloadLabel(rtData.config.mapPreload),
 	                            &SMP::onToggleMapPreload));
-	p->buttons.push_back(Button(p, btRects[4],
-	                            SMP::framerateLabel(rtData.config.fixedFramerate),
-	                            &SMP::onCycleFramerate));
+
+	/* Second row: options with several values */
+	const Button::Callback callbacks[] =
+	{
+		&SMP::onCycleFramerate, &SMP::onCycleSpeed, &SMP::onCycleFilter,
+		&SMP::onCycleScanlines, &SMP::onToggleVsync
+	};
+	p->updateOptionText();
+	for (int i = 0; i < 5; ++i)
+		p->buttons.push_back(Button(p, IntRect(16 + i*163, buttonY - 40, 155, buttonH),
+		                            p->optionText[i].c_str(), callbacks[i], i));
 
 	for (size_t i = 0; i< p->buttons.size(); ++i)
 		p->widgets.push_back(&p->buttons[i]);
 
 	/* Labels */
-	const char *info = "Use left click to bind a slot, right click to clear its binding";
+	const char *info = "Left click binds a slot, right click clears it. Options: left = next, right = previous";
 	p->infoLabel = Label(p, IntRect(16, 6, winSize.x, 16), info, cText, cText, cText);
 
 	const char *warn = "Warning: Same physical key bound to multiple slots";
