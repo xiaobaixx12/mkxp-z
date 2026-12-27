@@ -74,6 +74,9 @@ extern const char module_rpg3[];
 static VALUE topSelf;
 
 static void mriBindingExecute();
+
+/* Defined in main.cpp */
+void mkxpInstallCrashHandler();
 static void mriBindingTerminate();
 static void mriBindingReset();
 
@@ -1269,6 +1272,9 @@ static void mriBindingExecute() {
     }
 #endif
 #endif
+    
+    /* Ruby installs its own crash handlers during startup, put ours back */
+    mkxpInstallCrashHandler();
     
     topSelf = rgssVer == 1 ? Qnil : rb_eval_string("self");
     
